@@ -452,6 +452,125 @@ app.post('/api/auth/check-email', async (req, res) => {
 });
 
 // ================================
+// ROUTES - PASSWORD RESET
+// ================================
+
+// Reset Password (Update password in DynamoDB)
+app.post('/api/auth/reset-password', async (req, res) => {
+  try {
+    const { email, newPassword } = req.body;
+
+    // Validation
+    if (!email || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: 'Email and new password are required',
+      });
+    }
+
+    if (newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters',
+      });
+    }
+
+    // Check if user exists
+    const user = await getUserByEmail(email);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: 'User not found',
+      });
+    }
+
+    // Hash new password
+    const hashedPassword = await bcrypt.hash(newPassword, 10);
+
+    // Update password in DynamoDB
+    await dynamodb
+      .update({
+        TableName: USERS_TABLE,
+        Key: { email: email.toLowerCase() },
+        UpdateExpression: 'SET password = :password, updatedAt = :updatedAt',
+        ExpressionAttributeValues: {
+          ':password': hashedPassword,
+          ':updatedAt': new Date().toISOString(),
+        },
+      })
+      .promise();
+
+    console.log('✅ Password reset successful for:', email);
+
+    // Send confirmation email
+    try {
+      const mailOptions = {
+        from: `"Invoice App" <${process.env.SMTP_USER}>`,
+        to: email,
+        subject: 'Password Changed Successfully - Invoice App',
+        html: `
+          <!DOCTYPE html>
+          <html>
+          <head>
+            <style>
+              body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; }
+              .container { max-width: 600px; margin: 0 auto; padding: 20px; }
+              .header { background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: white; padding: 30px; text-align: center; border-radius: 10px 10px 0 0; }
+              .content { background: #f9f9f9; padding: 30px; border-radius: 0 0 10px 10px; }
+              .success-box { background: white; border-left: 4px solid #10b981; padding: 20px; margin: 20px 0; border-radius: 8px; }
+              .footer { text-align: center; margin-top: 20px; color: #666; font-size: 12px; }
+            </style>
+          </head>
+          <body>
+            <div class="container">
+              <div class="header">
+                <h1>✅ Password Changed Successfully</h1>
+              </div>
+              <div class="content">
+                <p>Hello ${user.name},</p>
+                <p>Your password has been successfully changed.</p>
+                
+                <div class="success-box">
+                  <p><strong>Time:</strong> ${new Date().toLocaleString()}</p>
+                  <p><strong>Email:</strong> ${email}</p>
+                </div>
+                
+                <p>If you did not make this change, please contact our support team immediately.</p>
+                
+                <div class="footer">
+                  <p>© ${new Date().getFullYear()} Invoice App. All rights reserved.</p>
+                </div>
+              </div>
+            </div>
+          </body>
+          </html>
+        `,
+        text: `Your password has been successfully changed at ${new Date().toLocaleString()}. If you did not make this change, please contact support.`,
+      };
+
+      await transporter.sendMail(mailOptions);
+      console.log('✅ Password change confirmation email sent');
+    } catch (emailError) {
+      console.error('⚠️ Failed to send confirmation email:', emailError);
+      // Don't fail the request if email fails
+    }
+
+    res.json({
+      success: true,
+      message: 'Password reset successful',
+    });
+  } catch (error) {
+    console.error('❌ Reset password error:', error);
+    res.status(500).json({
+      success: false,
+      message: 'Failed to reset password',
+      error: error.message,
+    });
+  }
+});
+
+
+// ================================
 // ERROR HANDLING
 // ================================
 app.use((err, req, res, next) => {
